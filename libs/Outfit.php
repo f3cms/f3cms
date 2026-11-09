@@ -286,7 +286,7 @@ class Outfit extends Module
         echo '?xml version="1.0" encoding="UTF-8"?';
         echo '>';
 
-        echo self::utf8Xml($tp->render($filename . '.xml', 'application/xml'));
+        echo static::utf8Xml($tp->render($filename . '.xml', 'application/xml'));
     }
 
     /**
@@ -340,7 +340,7 @@ class Outfit extends Module
                 $rtn[] = ['slug' => '/', 'str' => $home];
             }
         } else {
-            $rtn = self::breadcrumb($ary['sire'], $isLi);
+            $rtn = static::breadcrumb($ary['sire'], $isLi);
         }
 
         if (!empty($ary['title'])) {
@@ -375,7 +375,7 @@ class Outfit extends Module
         }
 
         foreach ($ary as $val) {
-            $str .= self::_sprintf($tmpl, ['slug' => $val['slug'], 'str' => $val['str']]);
+            $str .= static::_sprintf($tmpl, ['slug' => $val['slug'], 'str' => $val['str']]);
         }
 
         return $str;
@@ -963,7 +963,7 @@ class Outfit extends Module
      */
     public static function safeRaw($val)
     {
-        $val = self::htmlDecode($val);
+        $val = static::htmlDecode($val);
 
         return str_replace(['<', '>', '@'], ['&lt;', '&gt;', '©'], $val);
 
@@ -1091,12 +1091,12 @@ class Outfit extends Module
             f3()->set('act_link', '');
         }
 
-        $tp = self::_origin();
+        $tp = static::_origin();
 
         if (!$rtn) {
-            echo self::minify($tp->render($html));
+            echo static::minify($tp->render($html));
         } else {
-            return self::minify($tp->render($html));
+            return static::minify($tp->render($html));
         }
     }
 
@@ -1164,7 +1164,7 @@ class Outfit extends Module
 
         _dzv('page', f3()->get('page'));
 
-        _dzv('page.breadcrumb', self::breadcrumb(['title' => $title, 'slug' => $slug, 'sire' => f3()->get('breadcrumb_sire')]));
+        _dzv('page.breadcrumb', static::breadcrumb(['title' => $title, 'slug' => $slug, 'sire' => f3()->get('breadcrumb_sire')]));
 
         $opts    = fOption::load('', 'Preload');
         $lang = f3()->get('lang');
@@ -1203,10 +1203,10 @@ class Outfit extends Module
         _dzv('year', date('Y'));
 
         if (!$rtn) {
-            echo self::_twig()->render($html, f3()->get('_dzv'));
-            self::_showVariables();
+            echo static::_twig()->render($html, f3()->get('_dzv'));
+            static::_showVariables();
         } else {
-            return self::_twig()->render($html, f3()->get('_dzv'));
+            return static::_twig()->render($html, f3()->get('_dzv'));
         }
     }
 

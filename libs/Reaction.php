@@ -161,7 +161,7 @@ class Reaction extends Module
             }
         }
 
-        $req = self::beforeSave($req); // Preprocess the data before saving.
+        $req = static::beforeSave($req); // Preprocess the data before saving.
 
         $id = $feed::save($req); // Save the data using the Feed module.
 
