@@ -73,7 +73,7 @@ $f3->set('readyLang', [
 
 // Dev env setting
 
-$f3->set('DEBUG', 2);
+$f3->set('DEBUG', 0);
 $f3->set('forceHTTPS', 0);
 
 $f3->set('site_title', 'Demo');

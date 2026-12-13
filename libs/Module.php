@@ -30,41 +30,112 @@ namespace F3CMS;
 class Module
 {
     /**
-     * Architecture Role
-     * - Recursively normalizes request or payload values through Module's shared escaping
-     *   and sanitization rules before lower layers consume them.
+     * 安全優化版 _escape：支援鍵名過濾、空字元清除與遞迴深度限制
      *
-     * Strict Constraints
-     * - This helper provides transport/input sanitization only; it must not become the
-     *   place where entity-specific payload policy is decided.
+     * @param mixed $array       - 待過濾之字串、陣列或純量
+     * @param bool  $quote       - 是否由 PDO 加上引號並跳脫 (若走預編譯查詢建議為 false)
+     * @param int   $depth       - 內部遞迴深度計數器 (外部呼叫保持預設)
+     * @param int   $maxDepth    - 最大允許遞迴深度 (防止 DoS 攻擊)
      *
-     * Porting Note
-     * - Preserve this as the shared recursive input escaping helper for transport-facing
-     *   values.
+     * @return mixed
      */
-    protected static function _escape($array, $quote = true)
+    protected static function _escape($array, $quote = true, $depth = 0, $maxDepth = 10)
     {
-        if (is_array($array)) {
-            foreach ($array as $k => $v) {
-                if (is_string($v)) {
-                    if ($quote) {
-                        $array[$k] = mh()->quote(self::protectedXss2($v));
-                    } else {
-                        $array[$k] = ('content' != $k) ? self::_mres(self::protectedXss2($v)) : self::_mres(PFHelper::getInstance()->purify(html_entity_decode($v)), false);
-                    }
-                } elseif (is_array($v)) {
-                    $array[$k] = self::_escape($v, $quote);
-                }
-            }
-        } else {
-            if ($quote) {
-                $array = mh()->quote(self::protectedXss2($array));
-            } else {
-                $array = self::_mres(self::protectedXss2($array));
-            }
+        if ($depth > $maxDepth) {
+            self::_requestError(400, 'Request data exceeds the maximum nesting depth.');
         }
 
+        if (is_array($array)) {
+            $cleanedArray = [];
+
+            foreach ($array as $k => $v) {
+                // 2. 【修補死穴】：嚴格消毒陣列鍵名 (Key Sanitization)
+                // 僅允許英數字、底線、減號與點號，移除引號、反斜線、空白等潛在 SQL/XSS 注入字元
+                $cleanKey = is_string($k) ? preg_replace('/[^a-zA-Z0-9_\-\.]/', '', $k) : $k;
+
+                // 若過濾後鍵名變為空字串，直接略過該無效/惡意鍵值對
+                if ($cleanKey === '' && $cleanKey !== 0 && $cleanKey !== '0') {
+                    continue;
+                }
+
+                if (array_key_exists($cleanKey, $cleanedArray)) {
+                    self::_requestError(400, 'Request data contains conflicting field names.');
+                }
+
+                if (is_array($v)) {
+                    // 遞迴調用並遞增深度
+                    $cleanedArray[$cleanKey] = self::_escape($v, $quote, $depth + 1, $maxDepth);
+                } elseif (is_string($v)) {
+                    $cleanedArray[$cleanKey] = self::_escapeStringValue($v, $cleanKey, $quote);
+                } else {
+                    // 保留 int, float, bool, null 等原生純量型態，避免無謂轉型破壞業務邏輯
+                    $cleanedArray[$cleanKey] = $v;
+                }
+            }
+
+            return $cleanedArray;
+        }
+
+        if (is_string($array)) {
+            return self::_escapeStringValue($array, '', $quote);
+        }
+
+        // 非陣列且非字串（如 int, float, bool）直接返回原值
         return $array;
+    }
+
+    /**
+     * 單一字串值之消毒與跳脫輔助函式
+     *
+     * @param string $v
+     * @param string $keyName
+     * @param bool   $quote
+     * @return string
+     */
+    private static function _escapeStringValue($v, $keyName = '', $quote = true)
+    {
+        // 3. 【移除空字元】：防禦 Null Byte 截斷攻擊 (%00)
+        $cleanStr = str_replace(chr(0), '', $v);
+
+        // 4. 【分流處理】：富文本內容 (content) 使用 Purifier，其餘走輕量 XSS 防護
+        if ('content' === $keyName) {
+            $purified = PFHelper::getInstance()->purify(html_entity_decode($cleanStr, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+
+            return ($quote) ? self::_safePdoQuote($purified) : self::_mres($purified, false);
+        }
+
+        // 一般字串先通過自訂 XSS 防護 (若方法存在)
+        if (method_exists(self::class, 'protectedXss2')) {
+            $xssCleaned = self::protectedXss2($cleanStr);
+        } else {
+            $xssCleaned = $cleanStr;
+        }
+
+        // 5. 【SQL 安全處理】：依據 $quote 旗標決定是否由 PDO 封裝引號
+        if ($quote) {
+            return self::_safePdoQuote($xssCleaned);
+        }
+
+        return self::_mres($xssCleaned);
+    }
+
+    /**
+     * 安全 PDO Quote 包裝 (具備連線失效防呆)
+     *
+     * @param string $str
+     * @return string
+     */
+    private static function _safePdoQuote($str)
+    {
+        try {
+            if (function_exists('mh') && mh() instanceof \PDO) {
+                return mh()->quote($str);
+            }
+        } catch (\Throwable $e) {
+            // 資料庫連線異常時，優雅降級為安全跳脫引號
+        }
+
+        return "'" . addslashes($str) . "'";
     }
 
     /**
@@ -97,38 +168,15 @@ class Module
     }
 
     /**
-     * Architecture Role
-     * - Provides the stricter HTML-encoding variant of Module's shared XSS protection.
-     *
-     * Strict Constraints
-     * - This is a generic output/input sanitation helper only; caller-specific rendering
-     *   or content policy must stay outside Module.
-     *
-     * Porting Note
-     * - Preserve this as a simple shared encoding helper when equivalent escaping is
-     *   still needed in target runtimes.
+     * @param $str
      */
     final static function protectedXss($str)
     {
         return htmlentities($str, ENT_QUOTES, 'UTF-8');
     }
 
-    /**
-     * Architecture Role
-     * - Provides Module's transport-oriented XSS sanitation path for incoming raw request
-     *   strings.
-     *
-     * Strict Constraints
-     * - Keep this as a shared sanitation primitive only; do not push feature-specific
-     *   content filtering policy into Module.
-     *
-     * Porting Note
-     * - Preserve this as the default raw-request sanitation helper paired with `_escape()`.
-     */
     final static function protectedXss2($str)
     {
-        $str = rawurldecode($str);
-
         return filter_var($str, FILTER_SANITIZE_SPECIAL_CHARS);
     }
 
@@ -155,7 +203,7 @@ class Module
 
     /**
      * Architecture Role
-     * - Normalizes inbound request payloads from CORS/body/post/get/request sources into
+     * - Normalizes inbound request payloads from body/post/get/request sources into
      *   one escaped transport payload.
      *
      * Strict Constraints
@@ -168,17 +216,38 @@ class Module
     public static function _getReq()
     {
         $rtn = [];
-
-        if (1 == f3()->get('isCORS')) {
-            $str = f3()->get('BODY');
-            if (empty($str)) {
-                $str = file_get_contents('php://input');
+        $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0]));
+        $str = f3()->get('BODY');
+        if (($str === null || $str === '') && $contentType !== 'multipart/form-data') {
+            $str = file_get_contents('php://input');
+            if ($str === false) {
+                self::_requestError(400, 'Unable to read request body.');
             }
+        }
 
-            $rtn = json_decode($str, true);
-            if (!(JSON_ERROR_NONE == json_last_error())) {
+        $hasBody = is_string($str) && $str !== '';
+        $jsonBody = $contentType === 'application/json'
+            || ($hasBody && in_array($contentType, ['', 'application/x-www-form-urlencoded'], true)
+                && str_starts_with(ltrim($str), '{'));
+
+        if ($hasBody && $jsonBody) {
+            try {
+                $rtn = json_decode($str, true, 12, JSON_BIGINT_AS_STRING | JSON_THROW_ON_ERROR);
+            } catch (\JsonException $e) {
+                self::_requestError(400, 'Invalid JSON request body.');
+            }
+            if (!str_starts_with(ltrim($str), '{') || !is_array($rtn)) {
+                self::_requestError(400, 'JSON request body must be an object.');
+            }
+        } elseif ($hasBody && !in_array($contentType, ['', 'application/x-www-form-urlencoded', 'multipart/form-data'], true)) {
+            self::_requestError(415, 'Unsupported request content type.');
+        } elseif ($contentType === 'application/x-www-form-urlencoded' || $contentType === 'multipart/form-data') {
+            $rtn = f3()->get('POST');
+            if (empty($rtn) && $hasBody && $contentType === 'application/x-www-form-urlencoded') {
                 parse_str($str, $rtn);
             }
+        } elseif ($hasBody && 1 == f3()->get('isCORS')) {
+            parse_str($str, $rtn);
         }
 
         if (empty($rtn)) {
@@ -194,6 +263,12 @@ class Module
         }
 
         return self::_escape($rtn, false);
+    }
+
+    private static function _requestError($status, $message)
+    {
+        f3()->error($status, $message);
+        throw new \RuntimeException($message, $status);
     }
 
     /**

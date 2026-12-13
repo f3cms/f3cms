@@ -4,6 +4,11 @@
     "config": {
         "allow-plugins": {
             "php-http/discovery": true
+        },
+        "policy": {
+            "advisories": {
+                "block": true
+            }
         }
     },
     "require": {

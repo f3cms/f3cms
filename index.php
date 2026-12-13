@@ -51,6 +51,11 @@ if ($f3->get('DEBUG') == 0) {
     $f3->set('ONERROR', function ($f3) {
         $isAjax = !empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest';
         if ($isAjax) {
+            $error = $f3->get('ERROR');
+            if (in_array($error['code'], [400, 415], true) && strpos($f3->get('PATH'), '/api/') === 0) {
+                \F3CMS\Reaction::_return(8004, ['msg' => $error['text']]);
+            }
+
             \F3CMS\Reaction::_return(404);
         } else {
             $error = $f3->get('ERROR');
